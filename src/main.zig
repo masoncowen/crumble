@@ -48,7 +48,7 @@ var vertices = [_]Vertex{
     .{ .pos = .{ -0.5, -0.5 }, .color = .{ 1, 0, 0 } },
 };
 
-const indices = [_]usize{ 0, 1, 2, 2, 3, 0 };
+const indices = [_]u16{ 0, 1, 2, 2, 3, 0 };
 
 pub fn main() !void {
     try glfw.init();
@@ -211,7 +211,7 @@ pub fn main() !void {
             }
         }
 
-        // try uploadVertices(&gc, pool, buffer);
+        try uploadVertices(&gc, pool, buffer);
         // try uploadIndices(&gc, pool, index_buffer);
         glfw.pollEvents();
     }
@@ -235,7 +235,7 @@ fn uploadIndices(gc: *const GraphicsContext, pool: vk.CommandPool, buffer: vk.Bu
         const data = try gc.dev.mapMemory(staging_memory, 0, vk.WHOLE_SIZE, .{});
         defer gc.dev.unmapMemory(staging_memory);
 
-        const gpu_indices: [*]usize = @ptrCast(@alignCast(data));
+        const gpu_indices: [*]u16 = @ptrCast(@alignCast(data));
         @memcpy(gpu_indices, indices[0..]);
     }
 
@@ -361,9 +361,8 @@ fn createCommandBuffers(
         const offset = [_]vk.DeviceSize{0};
         gc.dev.cmdBindVertexBuffers(cmdbuf, 0, 1, @ptrCast(&buffer), &offset);
         gc.dev.cmdBindIndexBuffer(cmdbuf, index_buffer, 0, vk.IndexType.uint16);
-        gc.dev.cmdDraw(cmdbuf, vertices.len, 1, 0, 0);
+        // gc.dev.cmdDraw(cmdbuf, vertices.len, 1, 0, 0);
         gc.dev.cmdDrawIndexed(cmdbuf, indices.len, 1, 0, 0, 0);
-        // TODO Indexed isn't working for some reason.
 
         gc.dev.cmdEndRenderPass(cmdbuf);
         try gc.dev.endCommandBuffer(cmdbuf);
