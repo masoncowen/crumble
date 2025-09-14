@@ -29,6 +29,12 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("vulkan", vulkan.module("vulkan-zig"));
 
+    const zlm = b.dependency("zlm", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    exe.root_module.addImport("zlm", zlm.module("zlm"));
+
     if (use_zig_shaders) {
         const spirv_target = b.resolveTargetQuery(.{
             .cpu_arch = .spirv32,

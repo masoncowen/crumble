@@ -32,10 +32,6 @@
     // Once all dependencies are fetched, `zig build` no longer requires
     // internet connectivity.
     .dependencies = .{
-        .raylib_zig = .{
-            .url = "git+https://github.com/raylib-zig/raylib-zig?ref=devel#c84506a92d58745611dc565590a33a701f59d9d7",
-            .hash = "raylib_zig-5.6.0-dev-KE8RELMzBQBrG2nDjgoLezzb3sG35oOTW21fOUe9oBRb",
-        },
         .vulkan = .{
             .url = "git+https://github.com/Snektron/vulkan-zig/#4b7b9a8b949f326d85d9eff5013f445fb95ffbab",
             .hash = "vulkan-0.0.0-r7Ytx5BBAwCay_2JFZPIdfMhfu28r5znPs1-DXRmuMIk",
@@ -43,6 +39,10 @@
         .zglfw = .{
             .url = "git+https://github.com/IridescenceTech/zglfw#e05188a71db6053ec56bba83a27fb736a26562ce",
             .hash = "zglfw-0.1.0-BghZXabUAACfsXVTPWvmy44XLsc-wux2G9w8Mbp523pJ",
+        },
+        .zlm = .{
+            .url = "git+https://github.com/ziglibs/zlm#b4fcb32f98bd895f940ef8819c375ac3f89077d7",
+            .hash = "zlm-0.1.0-LoZ6yI2sAACW1YdckJV4qm7HXCGcRkkk_wO36dUi5qcQ",
         },
     },
     .paths = .{

@@ -1,6 +1,7 @@
 const std = @import("std");
 const vk = @import("vulkan");
 const glfw = @import("glfw");
+const zlm = @import("zlm").as(f16);
 
 const GraphicsContext = @import("graphics_context.zig").GraphicsContext;
 const Swapchain = @import("swapchain.zig").Swapchain;
@@ -14,6 +15,13 @@ const major_ver = 0;
 const minor_ver = 0;
 const fix_ver = 0;
 const window_name = std.fmt.comptimePrint("{s} {d}.{d}.{d}", .{ app_name, major_ver, minor_ver, fix_ver });
+
+const UniformBufferObject = struct {
+    model: zlm.Mat4,
+    view: zlm.Mat4,
+    proj: zlm.Mat4,
+};
+const MAX_FRAMES_IN_FLIGHT = 2;
 
 const Vertex = struct {
     const binding_description = vk.VertexInputBindingDescription{
@@ -41,14 +49,25 @@ const Vertex = struct {
     color: [3]f32,
 };
 
-var vertices = [_]Vertex{
-    .{ .pos = .{ 0.5, -0.5 }, .color = .{ 1, 1, 1 } },
-    .{ .pos = .{ 0.5, 0.5 }, .color = .{ 0, 1, 0 } },
-    .{ .pos = .{ -0.5, 0.5 }, .color = .{ 0, 0, 1 } },
-    .{ .pos = .{ -0.5, -0.5 }, .color = .{ 1, 0, 0 } },
+const init_vertices = [_]Vertex{
+    .{ .pos = .{ -1, -1 }, .color = .{ 1, 0, 0 } },
+    .{ .pos = .{ 0, -1 }, .color = .{ 0, 1, 0 } },
+    .{ .pos = .{ 1, -1 }, .color = .{ 0, 0, 1 } },
+    .{ .pos = .{ -1, 0 }, .color = .{ 0, 1, 1 } },
+    .{ .pos = .{ 0, 0 }, .color = .{ 1, 0, 1 } },
+    .{ .pos = .{ 1, 0 }, .color = .{ 1, 1, 0 } },
+    .{ .pos = .{ -1, 1 }, .color = .{ 1, 1, 1 } },
+    .{ .pos = .{ 0, 1 }, .color = .{ 0.5, 0.5, 0.5 } },
+    .{ .pos = .{ 1, 1 }, .color = .{ 0, 0, 0 } },
 };
 
-const indices = [_]u16{ 0, 1, 2, 2, 3, 0 };
+var vertices = init_vertices;
+var x_off: f16 = 0;
+const x_speed = 0.003;
+const y_speed = x_speed;
+var y_off: f16 = 0;
+
+const indices = [_]u16{ 0, 1, 3, 3, 1, 4, 6, 5, 8 };
 
 pub fn main() !void {
     try glfw.init();
@@ -85,6 +104,26 @@ pub fn main() !void {
     var swapchain = try Swapchain.init(&gc, allocator, extent);
     defer swapchain.deinit();
 
+    const render_pass = try createRenderPass(&gc, swapchain);
+    defer gc.dev.destroyRenderPass(render_pass, null);
+
+    const binding_description = vk.DescriptorSetLayoutBinding{
+        .binding = 0,
+        .descriptor_type = vk.DescriptorType.uniform_buffer,
+        .descriptor_count = 1,
+        .stage_flags = vk.ShaderStageFlags{
+            .vertex_bit = true,
+        },
+        // .p_immutable_samplers = null,
+    };
+    const descriptor_set_layout = try gc.dev.createDescriptorSetLayout(&.{
+        .s_type = vk.StructureType.descriptor_set_layout_create_info,
+        .flags = .{},
+        .binding_count = 1,
+        .p_bindings = &.{binding_description},
+    }, null);
+    defer gc.dev.destroyDescriptorSetLayout(descriptor_set_layout, null);
+
     const pipeline_layout = try gc.dev.createPipelineLayout(&.{
         .flags = .{},
         .set_layout_count = 0,
@@ -93,9 +132,6 @@ pub fn main() !void {
         .p_push_constant_ranges = undefined,
     }, null);
     defer gc.dev.destroyPipelineLayout(pipeline_layout, null);
-
-    const render_pass = try createRenderPass(&gc, swapchain);
-    defer gc.dev.destroyRenderPass(render_pass, null);
 
     const pipeline = try createPipeline(&gc, pipeline_layout, render_pass);
     defer gc.dev.destroyPipeline(pipeline, null);
@@ -130,6 +166,77 @@ pub fn main() !void {
     defer gc.dev.freeMemory(index_memory, null);
     try gc.dev.bindBufferMemory(index_buffer, index_memory, 0);
 
+    var uniform_buffers: [MAX_FRAMES_IN_FLIGHT]vk.Buffer = undefined;
+    var uniform_memories: [MAX_FRAMES_IN_FLIGHT]vk.DeviceMemory = undefined;
+    var uniform_data: [MAX_FRAMES_IN_FLIGHT]?*anyopaque = undefined;
+
+    for (0..MAX_FRAMES_IN_FLIGHT) |i| {
+        uniform_buffers[i] = try gc.dev.createBuffer(&.{
+            .size = @sizeOf(UniformBufferObject),
+            .usage = .{ .uniform_buffer_bit = true },
+            .sharing_mode = .exclusive,
+        }, null);
+        defer gc.dev.destroyBuffer(uniform_buffers[i], null);
+        const uniform_mem_req = gc.dev.getBufferMemoryRequirements(uniform_buffers[i]);
+        uniform_memories[i] = try gc.allocate(uniform_mem_req, .{ .host_visible_bit = true, .host_coherent_bit = true });
+        defer gc.dev.freeMemory(uniform_memories[i], null);
+        try gc.dev.bindBufferMemory(uniform_buffers[i], uniform_memories[i], 0);
+        {
+            uniform_data[i] = try gc.dev.mapMemory(uniform_memories[i], 0, vk.WHOLE_SIZE, .{});
+            defer gc.dev.unmapMemory(uniform_memories[i]);
+        }
+    }
+
+    const descriptor_pool = try gc.dev.createDescriptorPool(&.{
+        .pool_size_count = 1,
+        .p_pool_sizes = &[1]vk.DescriptorPoolSize{.{
+            .type = vk.DescriptorType.uniform_buffer,
+            .descriptor_count = MAX_FRAMES_IN_FLIGHT,
+        }},
+        .max_sets = MAX_FRAMES_IN_FLIGHT,
+    }, null);
+    defer gc.dev.destroyDescriptorPool(descriptor_pool, null);
+
+    var descriptor_sets: [MAX_FRAMES_IN_FLIGHT]vk.DescriptorSet = undefined;
+    @memset(&descriptor_sets, vk.DescriptorSet.null_handle);
+    var set_layouts: [MAX_FRAMES_IN_FLIGHT]vk.DescriptorSetLayout = undefined;
+    @memset(&set_layouts, descriptor_set_layout);
+
+    try gc.dev.allocateDescriptorSets(&.{
+        .descriptor_pool = descriptor_pool,
+        .descriptor_set_count = MAX_FRAMES_IN_FLIGHT,
+        .p_set_layouts = set_layouts[0..],
+    }, descriptor_sets[0..]);
+
+    // TODO something causing a seg fault on start here.
+    for (0..MAX_FRAMES_IN_FLIGHT) |i| {
+        const buffer_info: *const vk.DescriptorBufferInfo = &.{
+            .buffer = uniform_buffers[i],
+            .offset = 0,
+            .range = @sizeOf(UniformBufferObject),
+        };
+        var di: i8 = 0;
+        std.debug.print("DEBUG {d}:{d}, {d}", .{ i, di, descriptor_sets.len });
+        di += 1;
+        const buffer_info_slice = buffer_info[0..1];
+        const write_set: *const vk.WriteDescriptorSet = &.{
+            .dst_set = descriptor_sets[i],
+            .dst_binding = 0,
+            .dst_array_element = 0,
+            .descriptor_type = vk.DescriptorType.uniform_buffer,
+            .descriptor_count = 1,
+            .p_buffer_info = buffer_info_slice,
+            .p_image_info = &.{},
+            .p_texel_buffer_view = &.{},
+        };
+        const write_set_slice = write_set[0..1];
+        std.debug.print("DEBUG {d}:{d}, {d}", .{ i, di, write_set_slice.len });
+        di += 1;
+        // TODO This seg fauls, but I imagine it's an issue with the consts declared just above.
+        // gc.dev.updateDescriptorSets(1, write_set_slice, 0, null);
+        std.debug.print("DEBUG {d}:{d}", .{ i, di });
+    }
+
     try uploadVertices(&gc, pool, buffer);
     try uploadIndices(&gc, pool, index_buffer);
 
@@ -147,6 +254,7 @@ pub fn main() !void {
     defer destroyCommandBuffers(&gc, pool, allocator, cmdbufs);
 
     var state: Swapchain.PresentState = .optimal;
+    var timer = try std.time.Timer.start();
     while (!glfw.windowShouldClose(window)) {
         var w: c_int = undefined;
         var h: c_int = undefined;
@@ -191,26 +299,36 @@ pub fn main() !void {
             glfw.setWindowShouldClose(window, true);
         }
         if (glfw.getKey(window, glfw.KeyH) == glfw.Press) {
-            for (&vertices) |*vert| {
-                vert.pos[0] -= 0.003;
-            }
+            x_off -= x_speed;
         }
         if (glfw.getKey(window, glfw.KeyJ) == glfw.Press) {
-            for (&vertices) |*vert| {
-                vert.pos[1] += 0.003;
-            }
+            y_off += y_speed;
         }
         if (glfw.getKey(window, glfw.KeyK) == glfw.Press) {
-            for (&vertices) |*vert| {
-                vert.pos[1] -= 0.003;
-            }
+            y_off -= y_speed;
         }
         if (glfw.getKey(window, glfw.KeyL) == glfw.Press) {
-            for (&vertices) |*vert| {
-                vert.pos[0] += 0.003;
-            }
+            x_off += x_speed;
+        }
+        if (glfw.getKey(window, glfw.KeyR) == glfw.Press) {
+            y_off = 0;
+            x_off = 0;
         }
 
+        for (&vertices, init_vertices) |*vert, ivert| {
+            vert.pos[0] = ivert.pos[0] + x_off;
+            vert.pos[1] = ivert.pos[1] + y_off;
+        }
+        const time: f16 = @floatFromInt(timer.lap());
+        const fWidth: f16 = @floatFromInt(swapchain.extent.width);
+        const fHeight: f16 = @floatFromInt(swapchain.extent.height);
+        const t_mod = zlm.Mat4.createAngleAxis(zlm.vec3(0, 0, 1), time * zlm.toRadians(90));
+        const t_view = zlm.Mat4.createLookAt(zlm.vec3(2, 2, 2), zlm.vec3(0, 0, 0), zlm.vec3(0, 0, 1));
+        const t_proj = zlm.Mat4.createPerspective(zlm.toRadians(45), fWidth / fHeight, 0.1, 10);
+        var ubo = UniformBufferObject{ .model = t_mod, .view = t_view, .proj = t_proj };
+        // const gpu_uniform: *anyopaque = uniform_data[0].?;
+        // @memcpy(gpu_uniform, &ubo);
+        uniform_data[0] = &ubo;
         try uploadVertices(&gc, pool, buffer);
         // try uploadIndices(&gc, pool, index_buffer);
         glfw.pollEvents();
@@ -219,6 +337,7 @@ pub fn main() !void {
     try gc.dev.deviceWaitIdle();
 }
 
+//TODO look at storing Vertices and Indices in the same buffer, 'aliasing' apparently.
 fn uploadIndices(gc: *const GraphicsContext, pool: vk.CommandPool, buffer: vk.Buffer) !void {
     const staging_buffer = try gc.dev.createBuffer(&.{
         .size = @sizeOf(@TypeOf(indices)),
